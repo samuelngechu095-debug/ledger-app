@@ -226,7 +226,7 @@ function renderLogin(){
       <h1>Ledger</h1>
       <p>${loginSent
         ? 'Check your email — tap the link we sent to sign in.'
-        : 'Track every subscription and what it\\'s really costing you. Sign in with just your email, no password.'}</p>
+        : 'Track every subscription and what it is really costing you. Sign in with just your email, no password.'}</p>
       ${loginSent ? '' : `
         <form onsubmit="sendMagicLink(event)">
           <input name="email" type="email" placeholder="you@example.com" required autofocus>
