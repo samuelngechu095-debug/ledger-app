@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no">
+<title>Ledger — Subscription Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@400;500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="https://js.paystack.co/v1/inline.js"></script>
+<style>
+  :root{
+    --ink:#152420; --ink-2:#1D322C; --paper:#F3ECDA; --paper-2:#EAE1C9;
+    --gold:#C9993F; --gold-soft:#8C7238; --rust:#C15A3B; --rust-soft:#4A241A;
+    --sage:#7FA07E; --muted:#9BAFA8; --muted-dark:#5B6F68; --line: rgba(243,236,218,0.14);
+    --radius: 14px;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0; background:var(--ink); color:var(--paper); font-family:'Inter',sans-serif; -webkit-font-smoothing:antialiased;}
+  #app{max-width:460px; margin:0 auto; min-height:100vh; padding:28px 20px 100px; position:relative;}
+  .brand{display:flex; align-items:baseline; justify-content:space-between; margin-bottom:22px;}
+  .brand h1{font-family:'Fraunces',serif; font-weight:600; font-size:24px; margin:0;}
+  .brand .tag{font-family:'IBM Plex Mono',monospace; font-size:11px; color:var(--muted); letter-spacing:0.08em; text-transform:uppercase; cursor:pointer;}
+  .hero{background:linear-gradient(180deg, var(--ink-2), var(--ink)); border:1px solid var(--line); border-radius:var(--radius); padding:22px 22px 18px; margin-bottom:18px;}
+  .hero .label{font-family:'IBM Plex Mono',monospace; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:0.1em; margin-bottom:6px;}
+  .hero .total{font-family:'Fraunces',serif; font-weight:600; font-size:44px; color:var(--gold); line-height:1; font-variant-numeric:tabular-nums;}
+  .hero .sub{font-family:'IBM Plex Mono',monospace; font-size:12px; color:var(--muted); margin-top:8px;}
+  .stats-row{display:flex; gap:10px; margin-top:16px;}
+  .stat-chip{flex:1; background:rgba(0,0,0,0.18); border-radius:10px; padding:10px 12px; border:1px dashed var(--line);}
+  .stat-chip .n{font-family:'IBM Plex Mono',monospace; font-size:15px; font-weight:500;}
+  .stat-chip .l{font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:0.06em; margin-top:2px;}
+  .pro-pill{display:inline-block; background:var(--gold); color:var(--ink); font-family:'IBM Plex Mono',monospace; font-size:10px; font-weight:600; padding:3px 9px; border-radius:20px; letter-spacing:0.06em; text-transform:uppercase; margin-top:10px;}
+  .section-title{font-family:'IBM Plex Mono',monospace; font-size:11px; text-transform:uppercase; letter-spacing:0.1em; color:var(--muted); margin:26px 0 10px 4px;}
+  .ledger{background:var(--paper); border-radius:var(--radius); overflow:hidden;}
+  .row{display:flex; align-items:center; gap:12px; padding:14px 16px; border-bottom:1px dashed var(--paper-2); background:var(--paper); color:var(--ink);}
+  .row:last-child{border-bottom:none;}
+  .row.alert{background:#EFDCCB;}
+  .row .dot{width:8px;height:8px;border-radius:50%; background:var(--sage); flex-shrink:0;}
+  .row.alert .dot{background:var(--rust);}
+  .row .info{flex:1; min-width:0;}
+  .row .name{font-weight:600; font-size:14.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .row .meta{font-family:'IBM Plex Mono',monospace; font-size:11px; color:var(--gold-soft); margin-top:2px;}
+  .row.alert .meta{color:var(--rust);}
+  .row .amt{font-family:'IBM Plex Mono',monospace; font-weight:500; font-size:14.5px; text-align:right; flex-shrink:0;}
+  .row .cycle{font-size:10px; color:var(--muted-dark); text-align:right;}
+  .row .del{background:none; border:none; color:var(--muted-dark); font-size:16px; cursor:pointer; padding:4px 2px; flex-shrink:0;}
+  .empty{text-align:center; padding:40px 20px; color:var(--muted); font-size:13.5px; line-height:1.6;}
+  .empty .big{font-family:'Fraunces',serif; font-size:19px; color:var(--paper); display:block; margin-bottom:6px;}
+  .fab{position:fixed; bottom:24px; left:50%; transform:translateX(-50%); width:min(420px, calc(100% - 40px)); background:var(--gold); color:var(--ink); border:none; border-radius:12px; padding:15px; font-weight:600; font-size:14.5px; cursor:pointer;}
+  .fab:active{transform:translateX(-50%) scale(0.98);}
+  .sheet-overlay{position:fixed; inset:0; background:rgba(10,15,13,0.55); display:flex; align-items:flex-end; justify-content:center; z-index:50;}
+  .sheet{background:var(--paper); color:var(--ink); width:100%; max-width:460px; border-radius:20px 20px 0 0; padding:20px 20px 26px; max-height:88vh; overflow-y:auto;}
+  .sheet h2{font-family:'Fraunces',serif; font-size:20px; margin:0 0 16px;}
+  .field{margin-bottom:14px;}
+  .field label{display:block; font-size:11px; text-transform:uppercase; letter-spacing:0.06em; color:var(--gold-soft); margin-bottom:5px; font-family:'IBM Plex Mono',monospace;}
+  .field input, .field select{width:100%; padding:11px 12px; border-radius:9px; border:1px solid var(--paper-2); background:#fff; font-size:14.5px; color:var(--ink);}
+  .field-row{display:flex; gap:10px;}
+  .field-row .field{flex:1;}
+  .sheet-actions{display:flex; gap:10px; margin-top:18px;}
+  .btn{flex:1; padding:13px; border-radius:10px; border:none; font-weight:600; font-size:14px; cursor:pointer;}
+  .btn.primary{background:var(--ink); color:var(--paper);}
+  .btn.ghost{background:transparent; border:1px solid var(--paper-2); color:var(--ink);}
+  .paywall{background:var(--paper); color:var(--ink); border-radius:var(--radius); padding:22px; text-align:center;}
+  .paywall .big{font-family:'Fraunces',serif; font-size:19px; margin-bottom:6px;}
+  .paywall p{font-size:13.5px; color:var(--muted-dark); line-height:1.6; margin:0 0 16px;}
+  .pro-badge{display:inline-block; background:var(--ink); color:var(--gold); font-family:'IBM Plex Mono',monospace; font-size:10px; letter-spacing:0.08em; padding:4px 10px; border-radius:20px; margin-bottom:20px; text-transform:uppercase;}
+  .toast{position:fixed; top:20px; left:50%; transform:translateX(-50%); background:var(--gold); color:var(--ink); font-size:13px; font-weight:600; padding:10px 18px; border-radius:30px; z-index:100;}
+  .login-wrap{min-height:80vh; display:flex; flex-direction:column; justify-content:center;}
+  .login-wrap h1{font-family:'Fraunces',serif; font-size:30px; margin:0 0 8px;}
+  .login-wrap p{color:var(--muted); font-size:14px; line-height:1.6; margin:0 0 22px;}
+  .login-wrap input{width:100%; padding:13px 14px; border-radius:10px; border:1px solid var(--line); background:var(--ink-2); color:var(--paper); font-size:15px; margin-bottom:12px;}
+  .login-wrap .btn.primary{width:100%; background:var(--gold); color:var(--ink);}
+  .login-note{font-size:12px; color:var(--muted); margin-top:14px; text-align:center; line-height:1.6;}
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script>
+/* ====== FILL THESE IN FROM YOUR SUPABASE PROJECT SETTINGS ====== */
+const SUPABASE_URL = 'https://uuanhgrulvqemmuhabny.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InV1YW5oZ3J1bHZxZW1tdWhhYm55Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQwOTMzMjcsImV4cCI6MjA5OTY2OTMyN30.RPIq49ZWkl-7MHb6b22wickoZbxsXlYNxrYGOuZ7BOo';
+/* ====== FILL THESE IN FROM YOUR PAYSTACK DASHBOARD ====== */
+const PAYSTACK_PUBLIC_KEY = 'pk_live_012be7de2d2151c82c8b6966c634f50835402cfa';
+const PAYSTACK_PLAN_CODE = 'PLN_u1zidd81sh5isb3';
+/* ================================================================ */
+
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+const LIMIT = 5;
+let session = null;
+let subs = [];
+let isPro = false;
+let showSheet = false;
+let showPaywall = false;
+let toastMsg = null;
+let loginSent = false;
+
+function fmtMoney(n){ return '$' + n.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2}); }
+function monthlyEquivalent(s){ return s.cycle === 'yearly' ? s.price/12 : s.price; }
+function daysUntil(dateStr){
+  if(!dateStr) return null;
+  const now = new Date(); now.setHours(0,0,0,0);
+  const d = new Date(dateStr);
+  return Math.round((d - now) / 86400000);
+}
+function nearestEventDays(s){
+  const c = [];
+  if(s.trial_end) c.push(daysUntil(s.trial_end));
+  if(s.next_bill) c.push(daysUntil(s.next_bill));
+  if(c.length === 0) return null;
+  return Math.min(...c);
+}
+function escapeHtml(str){
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+function showToast(msg){
+  toastMsg = msg; render();
+  setTimeout(()=>{ toastMsg = null; render(); }, 1800);
+}
+
+async function sendMagicLink(e){
+  e.preventDefault();
+  const email = e.target.email.value.trim();
+  if(!email) return;
+  const { error } = await sb.auth.signInWithOtp({
+    email,
+    options: { emailRedirectTo: window.location.origin + window.location.pathname }
+  });
+  if(error){ showToast('Something went wrong — try again'); return; }
+  loginSent = true;
+  render();
+}
+
+async function signOut(){
+  await sb.auth.signOut();
+  session = null; subs = []; isPro = false;
+  render();
+}
+
+async function loadProfile(){
+  const { data } = await sb.from('profiles').select('is_pro').eq('id', session.user.id).single();
+  isPro = data ? data.is_pro : false;
+}
+
+async function loadSubs(){
+  const { data, error } = await sb.from('subscriptions').select('*').eq('user_id', session.user.id).order('created_at');
+  subs = error ? [] : data;
+}
+
+async function refreshAll(){
+  await Promise.all([loadProfile(), loadSubs()]);
+  render();
+}
+
+function openAdd(){
+  if(!isPro && subs.length >= LIMIT){ showPaywall = true; }
+  else { showSheet = true; }
+  render();
+}
+function closeSheet(){ showSheet = false; showPaywall = false; render(); }
+
+async function addSub(e){
+  e.preventDefault();
+  const f = e.target;
+  const name = f.name.value.trim();
+  const price = parseFloat(f.price.value);
+  const cycle = f.cycle.value;
+  const nextBill = f.nextBill.value || null;
+  const trialEnd = f.trialEnd.value || null;
+  if(!name || isNaN(price)) return;
+  const { error } = await sb.from('subscriptions').insert({
+    id: Date.now().toString(36),
+    user_id: session.user.id,
+    name, price, cycle,
+    next_bill: nextBill,
+    trial_end: trialEnd
+  });
+  if(error){ showToast('Could not save — try again'); return; }
+  showSheet = false;
+  await loadSubs();
+  render();
+  showToast('Subscription added');
+}
+
+async function removeSub(id){
+  await sb.from('subscriptions').delete().eq('id', id).eq('user_id', session.user.id);
+  await loadSubs();
+  render();
+}
+
+function goToCheckout(){
+  const handler = PaystackPop.setup({
+    key: PAYSTACK_PUBLIC_KEY,
+    email: session.user.email,
+    plan: PAYSTACK_PLAN_CODE,
+    ref: 'ledger_' + session.user.id.slice(0,8) + '_' + Date.now(),
+    metadata: {
+      user_id: session.user.id,
+      custom_fields: []
+    },
+    callback: function(response){
+      showSheet = false; showPaywall = false;
+      showToast('Payment received — confirming...');
+      render();
+      pollForPro(10);
+    },
+    onClose: function(){}
+  });
+  handler.openIframe();
+}
+
+async function pollForPro(attempts){
+  if(attempts <= 0) return;
+  await loadProfile();
+  if(isPro){ showToast('Welcome to Pro'); render(); return; }
+  setTimeout(()=>pollForPro(attempts-1), 3000);
+}
+
+function renderLogin(){
+  document.getElementById('app').innerHTML = `
+    <div class="login-wrap">
+      <h1>Ledger</h1>
+      <p>${loginSent
+        ? 'Check your email — tap the link we sent to sign in.'
+        : 'Track every subscription and what it\\'s really costing you. Sign in with just your email, no password.'}</p>
+      ${loginSent ? '' : `
+        <form onsubmit="sendMagicLink(event)">
+          <input name="email" type="email" placeholder="you@example.com" required autofocus>
+          <button type="submit" class="btn primary">Send sign-in link</button>
+        </form>
+      `}
+      <div class="login-note">Your data syncs across every device you sign into.</div>
+    </div>
+  `;
+}
+
+function render(){
+  if(!session){ renderLogin(); return; }
+
+  const monthlyTotal = subs.reduce((sum,s)=> sum + monthlyEquivalent(s), 0);
+  const yearlyTotal = monthlyTotal * 12;
+
+  const sorted = [...subs].sort((a,b)=>{
+    const da = nearestEventDays(a), db = nearestEventDays(b);
+    if(da === null && db === null) return 0;
+    if(da === null) return 1;
+    if(db === null) return -1;
+    return da - db;
+  });
+
+  const rowsHtml = sorted.length === 0 ? `
+    <div class="empty">
+      <span class="big">Your ledger is empty</span>
+      Add your first subscription to see what it's actually costing you.
+    </div>
+  ` : sorted.map(s => {
+    const days = nearestEventDays(s);
+    const isAlert = days !== null && days <= 7 && days >= 0;
+    let metaText = '';
+    if(s.trial_end && daysUntil(s.trial_end) !== null && daysUntil(s.trial_end) >= 0){
+      const d = daysUntil(s.trial_end);
+      metaText = d === 0 ? 'Trial ends today' : `Trial ends in ${d}d`;
+    } else if(s.next_bill){
+      const d = daysUntil(s.next_bill);
+      metaText = d === null ? 'No date set' : d < 0 ? 'Overdue' : d === 0 ? 'Renews today' : `Renews in ${d}d`;
+    } else { metaText = 'No date set'; }
+    return `
+      <div class="row ${isAlert ? 'alert' : ''}">
+        <div class="dot"></div>
+        <div class="info">
+          <div class="name">${escapeHtml(s.name)}</div>
+          <div class="meta">${metaText}</div>
+        </div>
+        <div>
+          <div class="amt">${fmtMoney(s.price)}</div>
+          <div class="cycle">${s.cycle === 'yearly' ? '/yr' : '/mo'}</div>
+        </div>
+        <button class="del" onclick="removeSub('${s.id}')" aria-label="Remove">✕</button>
+      </div>
+    `;
+  }).join('');
+
+  const sheetHtml = showSheet ? `
+    <div class="sheet-overlay" onclick="if(event.target===this) closeSheet()">
+      <div class="sheet">
+        <h2>New subscription</h2>
+        <form onsubmit="addSub(event)">
+          <div class="field"><label>Name</label><input name="name" type="text" placeholder="Netflix" required autofocus></div>
+          <div class="field-row">
+            <div class="field"><label>Price</label><input name="price" type="number" step="0.01" min="0" placeholder="15.99" required></div>
+            <div class="field"><label>Billing cycle</label>
+              <select name="cycle"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select>
+            </div>
+          </div>
+          <div class="field"><label>Next billing date</label><input name="nextBill" type="date"></div>
+          <div class="field"><label>Free trial ends (optional)</label><input name="trialEnd" type="date"></div>
+          <div class="sheet-actions">
+            <button type="button" class="btn ghost" onclick="closeSheet()">Cancel</button>
+            <button type="submit" class="btn primary">Save</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  ` : '';
+
+  const paywallHtml = showPaywall ? `
+    <div class="sheet-overlay" onclick="if(event.target===this) closeSheet()">
+      <div class="sheet">
+        <div class="paywall">
+          <span class="pro-badge">Ledger Pro</span>
+          <div class="big">You've hit the free limit</div>
+          <p>Free tracks up to ${LIMIT} subscriptions. Upgrade to Pro for unlimited tracking and smart renewal alerts.</p>
+          <div class="sheet-actions">
+            <button class="btn ghost" onclick="closeSheet()">Not now</button>
+            <button class="btn primary" onclick="goToCheckout()">Upgrade — $2.99/mo</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  ` : '';
+
+  const toastHtml = toastMsg ? `<div class="toast">${escapeHtml(toastMsg)}</div>` : '';
+
+  document.getElementById('app').innerHTML = `
+    ${toastHtml}
+    <div class="brand">
+      <h1>Ledger</h1>
+      <span class="tag" onclick="signOut()">Sign out</span>
+    </div>
+
+    <div class="hero">
+      <div class="label">Monthly total</div>
+      <div class="total">${fmtMoney(monthlyTotal)}</div>
+      <div class="sub">≈ ${fmtMoney(yearlyTotal)} per year</div>
+      ${isPro ? '<div class="pro-pill">Pro member</div>' : ''}
+      <div class="stats-row">
+        <div class="stat-chip"><div class="n">${subs.length}${isPro ? '' : '/'+LIMIT}</div><div class="l">Tracked</div></div>
+        <div class="stat-chip"><div class="n">${subs.filter(s => { const d = nearestEventDays(s); return d !== null && d <= 7 && d >= 0; }).length}</div><div class="l">Due this week</div></div>
+      </div>
+    </div>
+
+    <div class="section-title">Your subscriptions</div>
+    <div class="ledger">${rowsHtml}</div>
+
+    <button class="fab" onclick="openAdd()">+ Add subscription</button>
+
+    ${sheetHtml}
+    ${paywallHtml}
+  `;
+}
+
+async function init(){
+  const { data: { session: s } } = await sb.auth.getSession();
+  session = s;
+
+  sb.auth.onAuthStateChange((event, s2) => {
+    session = s2;
+    if(session){ refreshAll(); } else { render(); }
+  });
+
+  if(session){ await refreshAll(); } else { render(); }
+}
+
+init();
+</script>
+</body>
+</html>
