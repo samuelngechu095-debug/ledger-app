@@ -72,6 +72,20 @@
   .login-wrap input{width:100%; padding:13px 14px; border-radius:10px; border:1px solid var(--line); background:var(--ink-2); color:var(--paper); font-size:15px; margin-bottom:12px;}
   .login-wrap .btn.primary{width:100%; background:var(--gold); color:var(--ink);}
   .login-note{font-size:12px; color:var(--muted); margin-top:14px; text-align:center; line-height:1.6;}
+  .cat-tag{display:inline-block; font-size:9.5px; font-weight:600; padding:2px 7px; border-radius:20px; text-transform:uppercase; letter-spacing:0.04em; margin-left:8px; vertical-align:middle;}
+  .row .name-line{display:flex; align-items:center;}
+  .view-toggle{display:flex; gap:8px; margin-bottom:4px;}
+  .view-toggle button{flex:1; padding:9px; border-radius:9px; border:1px solid var(--line); background:transparent; color:var(--muted); font-size:12.5px; font-weight:600; cursor:pointer; font-family:'Inter',sans-serif;}
+  .view-toggle button.active{background:var(--gold); color:var(--ink); border-color:var(--gold);}
+  .insights-card{background:var(--paper); color:var(--ink); border-radius:var(--radius); padding:18px 16px;}
+  .insight-row{margin-bottom:14px;}
+  .insight-row:last-child{margin-bottom:0;}
+  .insight-row .top{display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:5px;}
+  .insight-row .top .cat-name{font-weight:600;}
+  .insight-row .top .cat-amt{font-family:'IBM Plex Mono',monospace; color:var(--gold-soft);}
+  .insight-bar-track{background:var(--paper-2); border-radius:6px; height:8px; overflow:hidden;}
+  .insight-bar-fill{height:100%; border-radius:6px;}
+  .insight-empty{text-align:center; color:var(--muted-dark); font-size:13px; padding:20px 10px;}
 </style>
 </head>
 <body>
@@ -96,6 +110,18 @@ let showSheet = false;
 let showPaywall = false;
 let toastMsg = null;
 let loginSent = false;
+let editingId = null;
+let activeView = 'list'; // 'list' or 'insights'
+
+const CATEGORIES = {
+  streaming: { label: 'Streaming', color: '#C15A3B' },
+  software:  { label: 'Software',  color: '#7FA07E' },
+  fitness:   { label: 'Fitness',   color: '#C9993F' },
+  gaming:    { label: 'Gaming',    color: '#8C7238' },
+  news:      { label: 'News',      color: '#5B6F68' },
+  other:     { label: 'Other',     color: '#9BAFA8' }
+};
+function catInfo(key){ return CATEGORIES[key] || CATEGORIES.other; }
 
 function fmtMoney(n){ return '$' + n.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2}); }
 function monthlyEquivalent(s){ return s.cycle === 'yearly' ? s.price/12 : s.price; }
@@ -157,33 +183,52 @@ async function refreshAll(){
 }
 
 function openAdd(){
+  editingId = null;
   if(!isPro && subs.length >= LIMIT){ showPaywall = true; }
   else { showSheet = true; }
   render();
 }
-function closeSheet(){ showSheet = false; showPaywall = false; render(); }
+function openEdit(id){
+  editingId = id;
+  showSheet = true;
+  render();
+}
+function closeSheet(){ showSheet = false; showPaywall = false; editingId = null; render(); }
 
-async function addSub(e){
+async function saveSub(e){
   e.preventDefault();
   const f = e.target;
   const name = f.name.value.trim();
   const price = parseFloat(f.price.value);
   const cycle = f.cycle.value;
+  const category = f.category.value;
   const nextBill = f.nextBill.value || null;
   const trialEnd = f.trialEnd.value || null;
   if(!name || isNaN(price)) return;
-  const { error } = await sb.from('subscriptions').insert({
-    id: Date.now().toString(36),
-    user_id: session.user.id,
-    name, price, cycle,
-    next_bill: nextBill,
-    trial_end: trialEnd
-  });
-  if(error){ showToast('Could not save — try again'); return; }
+
+  if(editingId){
+    const { error } = await sb.from('subscriptions').update({
+      name, price, cycle, category,
+      next_bill: nextBill,
+      trial_end: trialEnd
+    }).eq('id', editingId).eq('user_id', session.user.id);
+    if(error){ showToast('Could not save — try again'); return; }
+    showToast('Subscription updated');
+  } else {
+    const { error } = await sb.from('subscriptions').insert({
+      id: Date.now().toString(36),
+      user_id: session.user.id,
+      name, price, cycle, category,
+      next_bill: nextBill,
+      trial_end: trialEnd
+    });
+    if(error){ showToast('Could not save — try again'); return; }
+    showToast('Subscription added');
+  }
   showSheet = false;
+  editingId = null;
   await loadSubs();
   render();
-  showToast('Subscription added');
 }
 
 async function removeSub(id){
@@ -212,6 +257,8 @@ function goToCheckout(){
   });
   handler.openIframe();
 }
+
+function setView(v){ activeView = v; render(); }
 
 async function pollForPro(attempts){
   if(attempts <= 0) return;
@@ -260,6 +307,7 @@ function render(){
   ` : sorted.map(s => {
     const days = nearestEventDays(s);
     const isAlert = days !== null && days <= 7 && days >= 0;
+    const cat = catInfo(s.category);
     let metaText = '';
     if(s.trial_end && daysUntil(s.trial_end) !== null && daysUntil(s.trial_end) >= 0){
       const d = daysUntil(s.trial_end);
@@ -271,33 +319,73 @@ function render(){
     return `
       <div class="row ${isAlert ? 'alert' : ''}">
         <div class="dot"></div>
-        <div class="info">
-          <div class="name">${escapeHtml(s.name)}</div>
+        <div class="info" onclick="openEdit('${s.id}')" style="cursor:pointer;">
+          <div class="name-line">
+            <span class="name">${escapeHtml(s.name)}</span>
+            <span class="cat-tag" style="background:${cat.color}33; color:${cat.color};">${cat.label}</span>
+          </div>
           <div class="meta">${metaText}</div>
         </div>
         <div>
           <div class="amt">${fmtMoney(s.price)}</div>
           <div class="cycle">${s.cycle === 'yearly' ? '/yr' : '/mo'}</div>
         </div>
-        <button class="del" onclick="removeSub('${s.id}')" aria-label="Remove">✕</button>
+        <button class="del" onclick="event.stopPropagation(); removeSub('${s.id}')" aria-label="Remove">✕</button>
       </div>
     `;
   }).join('');
 
+  // Insights: monthly spend grouped by category
+  const catTotals = {};
+  subs.forEach(s => {
+    const key = s.category || 'other';
+    catTotals[key] = (catTotals[key] || 0) + monthlyEquivalent(s);
+  });
+  const catEntries = Object.entries(catTotals).sort((a,b) => b[1] - a[1]);
+  const maxCatAmt = catEntries.length ? catEntries[0][1] : 0;
+  const insightsHtml = catEntries.length === 0 ? `
+    <div class="insights-card"><div class="insight-empty">Add subscriptions to see your spending breakdown.</div></div>
+  ` : `
+    <div class="insights-card">
+      ${catEntries.map(([key, amt]) => {
+        const cat = catInfo(key);
+        const pct = maxCatAmt > 0 ? Math.max(4, Math.round((amt / maxCatAmt) * 100)) : 0;
+        return `
+          <div class="insight-row">
+            <div class="top">
+              <span class="cat-name" style="color:${cat.color};">${cat.label}</span>
+              <span class="cat-amt">${fmtMoney(amt)}/mo</span>
+            </div>
+            <div class="insight-bar-track"><div class="insight-bar-fill" style="width:${pct}%; background:${cat.color};"></div></div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+
+  const editingSub = editingId ? subs.find(s => s.id === editingId) : null;
+  const catOptions = Object.entries(CATEGORIES).map(([key, c]) =>
+    `<option value="${key}" ${editingSub && editingSub.category === key ? 'selected' : ''}>${c.label}</option>`
+  ).join('');
+
   const sheetHtml = showSheet ? `
     <div class="sheet-overlay" onclick="if(event.target===this) closeSheet()">
       <div class="sheet">
-        <h2>New subscription</h2>
-        <form onsubmit="addSub(event)">
-          <div class="field"><label>Name</label><input name="name" type="text" placeholder="Netflix" required autofocus></div>
+        <h2>${editingSub ? 'Edit subscription' : 'New subscription'}</h2>
+        <form onsubmit="saveSub(event)">
+          <div class="field"><label>Name</label><input name="name" type="text" placeholder="Netflix" required autofocus value="${editingSub ? escapeHtml(editingSub.name) : ''}"></div>
           <div class="field-row">
-            <div class="field"><label>Price</label><input name="price" type="number" step="0.01" min="0" placeholder="15.99" required></div>
+            <div class="field"><label>Price</label><input name="price" type="number" step="0.01" min="0" placeholder="15.99" required value="${editingSub ? editingSub.price : ''}"></div>
             <div class="field"><label>Billing cycle</label>
-              <select name="cycle"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select>
+              <select name="cycle">
+                <option value="monthly" ${editingSub && editingSub.cycle === 'monthly' ? 'selected' : ''}>Monthly</option>
+                <option value="yearly" ${editingSub && editingSub.cycle === 'yearly' ? 'selected' : ''}>Yearly</option>
+              </select>
             </div>
           </div>
-          <div class="field"><label>Next billing date</label><input name="nextBill" type="date"></div>
-          <div class="field"><label>Free trial ends (optional)</label><input name="trialEnd" type="date"></div>
+          <div class="field"><label>Category</label><select name="category">${catOptions}</select></div>
+          <div class="field"><label>Next billing date</label><input name="nextBill" type="date" value="${editingSub && editingSub.next_bill ? editingSub.next_bill : ''}"></div>
+          <div class="field"><label>Free trial ends (optional)</label><input name="trialEnd" type="date" value="${editingSub && editingSub.trial_end ? editingSub.trial_end : ''}"></div>
           <div class="sheet-actions">
             <button type="button" class="btn ghost" onclick="closeSheet()">Cancel</button>
             <button type="submit" class="btn primary">Save</button>
@@ -343,8 +431,18 @@ function render(){
       </div>
     </div>
 
-    <div class="section-title">Your subscriptions</div>
-    <div class="ledger">${rowsHtml}</div>
+    <div class="view-toggle">
+      <button class="${activeView === 'list' ? 'active' : ''}" onclick="setView('list')">Subscriptions</button>
+      <button class="${activeView === 'insights' ? 'active' : ''}" onclick="setView('insights')">Insights</button>
+    </div>
+
+    ${activeView === 'list' ? `
+      <div class="section-title">Your subscriptions</div>
+      <div class="ledger">${rowsHtml}</div>
+    ` : `
+      <div class="section-title">Spend by category</div>
+      ${insightsHtml}
+    `}
 
     <button class="fab" onclick="openAdd()">+ Add subscription</button>
 
