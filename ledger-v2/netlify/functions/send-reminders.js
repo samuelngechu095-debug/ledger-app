@@ -1,79 +1,101 @@
 const { createClient } = require('@supabase/supabase-js');
 
+// Dates are handled in UTC so results don't depend on the server's timezone.
+function isoDateOffset(daysFromToday) {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() + daysFromToday);
+  return d.toISOString().slice(0, 10);
+}
+
+async function sendEmail({ to, subject, text }) {
+  const res = await fetch('https://api.sendgrid.com/v3/mail/send', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${process.env.SENDGRID_API_KEY}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      personalizations: [{ to: [{ email: to }] }],
+      from: { email: process.env.REMINDER_FROM_EMAIL, name: 'Ledger' },
+      subject,
+      content: [{ type: 'text/plain', value: text }]
+    })
+  });
+
+  // SendGrid returns 202 Accepted on success
+  if (!res.ok) {
+    const errBody = await res.text();
+    throw new Error(`SendGrid ${res.status}: ${errBody}`);
+  }
+}
+
 exports.handler = async () => {
+  if (!process.env.SENDGRID_API_KEY || !process.env.REMINDER_FROM_EMAIL) {
+    console.error('Missing SENDGRID_API_KEY or REMINDER_FROM_EMAIL');
+    return { statusCode: 500, body: 'Email settings are not configured' };
+  }
+
   const supabase = createClient(
     process.env.SUPABASE_URL,
     process.env.SUPABASE_SERVICE_ROLE_KEY
   );
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const windowEnd = new Date(today);
-  windowEnd.setDate(windowEnd.getDate() + 3); // remind 3 days ahead
+  // Remind exactly 3 days ahead and 1 day ahead, so each date triggers
+  // two emails in total instead of one every day.
+  const in3 = isoDateOffset(3);
+  const in1 = isoDateOffset(1);
 
-  const todayStr = today.toISOString().slice(0, 10);
-  const windowEndStr = windowEnd.toISOString().slice(0, 10);
-
-  // Find subscriptions with a trial end or next bill date landing in the
-  // next 3 days (inclusive), that haven't already been reminded today.
   const { data: subs, error } = await supabase
     .from('subscriptions')
     .select('*')
-    .or(
-      `and(trial_end.gte.${todayStr},trial_end.lte.${windowEndStr}),and(next_bill.gte.${todayStr},next_bill.lte.${windowEndStr})`
-    );
+    .or(`trial_end.in.(${in1},${in3}),next_bill.in.(${in1},${in3})`);
 
   if (error) {
     console.error('Failed to fetch subscriptions:', error);
     return { statusCode: 500, body: 'Query failed' };
   }
   if (!subs || subs.length === 0) {
-    return { statusCode: 200, body: 'No reminders due' };
+    return { statusCode: 200, body: 'No reminders due today' };
   }
 
-  // Get emails for the relevant users via Supabase Admin API
+  // Look up each user's email address once
   const userIds = [...new Set(subs.map(s => s.user_id))];
   const emailByUser = {};
-  for (const uid of userIds) {
+  await Promise.all(userIds.map(async (uid) => {
     const { data, error: userErr } = await supabase.auth.admin.getUserById(uid);
-    if (!userErr && data && data.user) {
-      emailByUser[uid] = data.user.email;
-    }
-  }
+    if (!userErr && data && data.user) emailByUser[uid] = data.user.email;
+  }));
 
   let sent = 0;
+  let failed = 0;
+
   for (const sub of subs) {
     const toEmail = emailByUser[sub.user_id];
     if (!toEmail) continue;
 
-    const isTrial = sub.trial_end && sub.trial_end >= todayStr && sub.trial_end <= windowEndStr;
-    const dateLabel = isTrial ? sub.trial_end : sub.next_bill;
-    const subject = isTrial
-      ? `Your ${sub.name} trial ends soon`
-      : `${sub.name} renews soon`;
-    const bodyText = isTrial
-      ? `Heads up — your free trial for ${sub.name} ends on ${dateLabel}. Cancel before then if you don't want to be charged.`
-      : `Heads up — ${sub.name} (${sub.price} ${sub.cycle}) renews on ${dateLabel}.`;
+    const trialDue = sub.trial_end === in1 || sub.trial_end === in3;
+    const dateLabel = trialDue ? sub.trial_end : sub.next_bill;
+    const daysAway = dateLabel === in1 ? 1 : 3;
+    const when = daysAway === 1 ? 'tomorrow' : 'in 3 days';
+
+    const subject = trialDue
+      ? `Your ${sub.name} free trial ends ${when}`
+      : `${sub.name} renews ${when}`;
+
+    const text = trialDue
+      ? `Heads up: your free trial for ${sub.name} ends on ${dateLabel} (${when}). Cancel before then if you don't want to be charged.\n\n- Ledger`
+      : `Heads up: ${sub.name} ($${sub.price}/${sub.cycle === 'yearly' ? 'year' : 'month'}) renews on ${dateLabel} (${when}).\n\n- Ledger`;
 
     try {
-      await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${process.env.RESEND_API_KEY}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          from: process.env.REMINDER_FROM_EMAIL || 'Ledger <onboarding@resend.dev>',
-          to: toEmail,
-          subject,
-          text: bodyText
-        })
-      });
+      await sendEmail({ to: toEmail, subject, text });
       sent++;
     } catch (e) {
-      console.error('Failed to send reminder for', sub.id, e);
+      failed++;
+      console.error('Reminder failed for subscription', sub.id, e.message);
     }
   }
 
-  return { statusCode: 200, body: `Sent ${sent} reminder(s)` };
+  const summary = `Reminders sent: ${sent}, failed: ${failed}`;
+  console.log(summary);
+  return { statusCode: failed > 0 && sent === 0 ? 500 : 200, body: summary };
 };
